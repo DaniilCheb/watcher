@@ -2,7 +2,7 @@
 
 Track Claude, Codex, Cursor and Google Antigravity from the Mac menu bar. Click a row to open the corresponding app or jump to the thread when a direct link is available. Mark a result **Done** when you've reviewed it.
 
-<img src="docs/Watcher.png" width="344" alt="Watcher showing one Claude question, three completed reviews, and two running agents">
+<img src="docs/Watcher.png" width="344" alt="Watcher showing Codex and Claude usage left, one Claude question, three completed reviews, and two running agents">
 
 ## Install
 
@@ -33,7 +33,7 @@ Watcher plays a chime when an agent finishes successfully, including when Claude
 
 **Done** hides that result across restarts. A new turn brings the session back. You have five seconds to undo, or use **Settings → Show Done Sessions Again**. Each section shows the newest sessions first. Watcher counts all available reviews and shows the latest 12 first. Use **Show earlier reviews** to expand the list.
 
-<img src="docs/Running.png" width="344" alt="Watcher showing two running agents and no outstanding reviews">
+<img src="docs/Running.png" width="344" alt="Watcher showing Codex and Claude usage left, two running agents and no outstanding reviews">
 
 ## Coverage and privacy
 
