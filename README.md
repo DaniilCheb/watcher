@@ -1,0 +1,89 @@
+# Watcher
+
+Track Claude, Codex, Cursor and Google Antigravity from the Mac menu bar. Click a row to open the corresponding app or jump to the thread when a direct link is available. Mark a result **Done** when you've reviewed it.
+
+<img src="docs/Watcher.png" width="344" alt="Watcher showing one Claude question, three completed reviews, and two running agents">
+
+## Install
+
+You'll need macOS 15 or later and at least one supported desktop app. Watcher supports Apple silicon and Intel Macs.
+
+**From source** — Install Swift 6 or later using Xcode or Apple's Command Line Tools. If you don't have either, run `xcode-select --install` in Terminal and finish the installation. Download and unpack the source or clone the project. Open Terminal in the project folder and run
+
+```bash
+./install.sh
+```
+
+Watcher builds locally, installs in Applications, and opens in the menu bar. There's no Dock icon. A developer account isn't required. If the system Applications folder isn't writable, the installer uses your personal Applications folder. To pick a folder yourself, run `./install.sh "$HOME/Applications"`.
+
+**From a notarized release** — If a release includes a notarized `Watcher.zip`, unzip it, move Watcher to Applications and open it. This route needs no developer tools. A locally built archive uses an ad hoc signature and is for local testing.
+
+## Using Watcher
+
+| Indicator | What it means |
+| --- | --- |
+| Red dot | An agent needs input, permission or a plan review, or reported an error. |
+| Checkmark with a count | Completed or interrupted sessions are ready for review. |
+| Spinner | Sessions are running. Unknown states stay out of this count. |
+| Amber triangle | Open the panel to see which data is missing or uncertain. |
+
+Watcher refreshes every ten seconds and when you open the panel. When Claude ends a turn with a question, it stays in **Needs you** while the matching summary is available, even after the session closes. You can mark it **Done**. Answer active requests in the corresponding app.
+
+Watcher plays a chime when an agent finishes successfully, including when Claude ends with a question. Several completions in one refresh play one sound. Startup, interruptions and permission requests stay silent. Use **Settings → Preview Completion Sound** to try it or turn it off with **Play Sound on Completion**.
+
+**Done** hides that result across restarts. A new turn brings the session back. You have five seconds to undo, or use **Settings → Show Done Sessions Again**. Each section shows the newest sessions first. Watcher counts all available reviews and shows the latest 12 first. Use **Show earlier reviews** to expand the list.
+
+<img src="docs/Running.png" width="344" alt="Watcher showing two running agents and no outstanding reviews">
+
+## Coverage and privacy
+
+- **Claude Desktop** — Watcher reads the Code tab's live sessions and local details. When Claude closes a finished session, Watcher can still show the review while Claude retains its detail file. Terminal sessions and Cowork are excluded.
+- **Codex** — Watcher reads unarchived desktop threads, local event logs and the desktop cloud catalog. Helper threads, known imports from Claude and ordinary ChatGPT chats are excluded. Cloud status is inferred from local timestamps and can lag. Codex permission requests and questions are not reliably distinguishable from running work.
+- **Cursor** — Watcher reads the desktop agent catalog in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`. It skips drafts, archived sessions, helpers and ordinary chat. Pending decisions and plans appear in **Needs you**. A cloud agent with a saved background agent ID opens directly. Local rows open Cursor.
+- **Google Antigravity** — Watcher reads the desktop app’s `~/.gemini/antigravity/conversation_summaries.db`. It skips child sessions. A saved waiting status appears in **Needs you**. A row opens the app. This reader requires the SQLite summary catalog and does not cover the separate IDE or CLI.
+- **Recent activity** — Cursor and Antigravity show the last seven days of activity. Their saved statuses can lag behind the apps. After 30 minutes without an update, a running session switches to **Status unknown**.
+- **Local files** — In addition to the catalogs above, Watcher reads `~/.claude/sessions`, `~/Library/Application Support/Claude/claude-code-sessions` and `~/.codex`. It opens SQLite databases read-only. It doesn't install hooks or send session data to a server. Selecting a row asks the corresponding app to open it.
+- **Storage** — Watcher saves session identifiers and timestamps for Done marks and Claude reviews in `~/Library/Application Support/Watcher`. It doesn't save titles, prompts, commands or summaries there. The panel can display titles, project names and summaries, so check it before screen sharing.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No sessions | Start a desktop session and reopen Watcher. The app expects the standard storage locations above. |
+| Amber triangle | Read the panel message. Reopen the affected desktop app and let it finish writing its files. If the warning persists, report the app versions and the warning text. Keep logs and databases private. |
+| Status unknown | A local Codex turn with no log activity for 30 minutes is excluded from the running count. Check it in Codex. |
+| Installation stops at an existing app | Watcher refuses to replace a different app or a symbolic link. Choose a different destination. |
+| Swift build fails | Run `swift --version` and check for Swift 6 or later. Update Xcode or the Command Line Tools if needed. |
+
+Apps can change their file formats. Watcher checks compatible Codex state databases from newest to oldest and warns about read failures. Archived or deleted source records can disappear from the list.
+
+## Update or remove
+
+For a Git checkout, run `git pull` and `./install.sh` again. For a downloaded source folder, run the installer in the new folder.
+
+To remove Watcher, choose **Settings → Quit Watcher** and move the app to the Trash. Optionally remove `~/Library/Application Support/Watcher` and `~/Library/Caches/watcher-build` to clear saved review state and build files.
+
+## Development
+
+| Command | Result |
+| --- | --- |
+| `./scripts/test.sh` | Run the Swift tests with synthetic sessions. |
+| `./scripts/test-installer.sh` | Test safe replacement in a temporary folder. |
+| `./scripts/build-app.sh` | Build `build/Watcher.app` for this Mac without installing it. |
+| `WATCHER_UNIVERSAL=1 ./scripts/build-app.sh` | Build both architectures using Xcode. |
+| `build/Watcher.app/Contents/MacOS/Watcher --sample` | Preview the panel with fictional sessions. |
+
+For a public release, set `WATCHER_SIGN_IDENTITY` to a Developer ID Application identity and `WATCHER_NOTARY_PROFILE` to a configured `notarytool` keychain profile. Run `./scripts/release.sh`. The script sends the signed app to Apple for notarization, staples and verifies the ticket, and creates `build/Watcher.zip` with a SHA-256 checksum printed in Terminal. Publishing is a separate step.
+
+## Claude usage
+
+Claude keeps no usage figure on the Mac, so Watcher's Claude ring only shows a limit hit until you add the small Claude mod in `claude-mod/`. It saves your 5-hour and weekly usage to a file Watcher reads, each time the figures move, and calls no server. Install it once for every Claude session:
+
+```bash
+claude plugin marketplace add "$PWD/claude-mod"
+claude plugin install watcher-usage@watcher
+```
+
+## License
+
+Watcher uses the [MIT license](LICENSE). Geist and Space Mono ship under their respective [Geist](Support/Fonts/Geist-OFL.txt) and [Space Mono](Support/Fonts/SpaceMono-OFL.txt) font licenses.

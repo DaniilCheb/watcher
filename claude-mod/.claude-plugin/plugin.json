@@ -1,0 +1,1 @@
+{ "name": "watcher-usage", "version": "0.1.0", "description": "Writes your Claude plan usage (5-hour and weekly) to a file the Watcher menu bar app reads." }
