@@ -1,8 +1,10 @@
-# Watcher
+<h1><img src="docs/Watcher-Icon.png" width="48" height="48" align="absmiddle" alt=""> Watcher</h1>
 
 Track Claude, Codex, Cursor and Google Antigravity from the Mac menu bar. Click a row to open the corresponding app or jump to the thread when a direct link is available. Mark a result **Done** when you've reviewed it.
 
-<img src="docs/Watcher.png" width="344" alt="Watcher showing Codex and Claude usage left, one Claude question, three completed reviews, and two running agents">
+<p align="center">
+  <img src="docs/Watcher-Blue.png" width="540" alt="Watcher in the Mac menu bar showing weekly usage left for Codex and Claude, one question, one session ready for review, and two running agents">
+</p>
 
 ## Install
 
