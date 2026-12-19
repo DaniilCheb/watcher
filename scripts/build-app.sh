@@ -16,6 +16,7 @@ app="$stage/Watcher.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X "$binary" "$app/Contents/MacOS/Watcher"
 cp -X Support/Info.plist "$app/Contents/Info.plist"
+cp -X Support/Watcher.icns "$app/Contents/Resources/"
 cp -RX Support/Fonts "$app/Contents/Resources/"
 cp -X LICENSE "$app/Contents/Resources/"
 

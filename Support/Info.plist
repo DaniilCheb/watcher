@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key><string>Watcher</string>
+	<key>CFBundleIconFile</key><string>Watcher.icns</string>
 	<key>CFBundleIdentifier</key><string>local.watcher.app</string>
 	<key>CFBundleName</key><string>Watcher</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
