@@ -129,3 +129,56 @@ private final class Catalogs {
     #expect(missing.warnings == [.cursor])
     #expect(missing.rows.count == 4)
 }
+
+@Test func cursorRecoversMissingColumnsFromHeaderJSON() async throws {
+    let db = Catalogs()
+    try db.execute(cursorDB, """
+        CREATE TABLE composerHeaders (value TEXT);
+        CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value);
+        INSERT INTO composerHeaders VALUES
+          ('{"composerId":"agent","createdAt":1799999990000,"isArchived":false,"isSubagent":false}'),
+          ('{"composerId":"plan","lastUpdatedAt":1799999990000,"isArchived":0,"isSubagent":0,"hasPendingPlan":true}'),
+          ('{"composerId":"child","createdAt":1799999990000,"isArchived":0,"isSubagent":1,"hasPendingPlan":true}'),
+          ('{"composerId":"hidden","createdAt":1799999990000,"isArchived":1,"isSubagent":0,"hasPendingPlan":true}');
+        INSERT INTO cursorDiskKV VALUES ('composerData:agent','{"status":"generating"}');
+        """)
+    let reader = RecentSessions(home: db.home)
+    let snapshot = await reader.snapshot(now: clock)
+    #expect(snapshot.warnings.isEmpty)
+    #expect(snapshot.rows.count == 2)
+    #expect(snapshot.rows.first { $0.id.id == "agent" }?.state == .running)
+    #expect(snapshot.rows.first { $0.id.id == "plan" }?.state == .needsYou(.plan))
+    try db.execute(cursorDB, """
+        INSERT INTO composerHeaders VALUES
+          ('{"composerId":"ambiguous","createdAt":1799999990000,"hasPendingPlan":true}'),
+          ('incomplete');
+        """)
+    let partial = await reader.snapshot(now: clock)
+    #expect(partial.warnings == [.cursor])
+    #expect(partial.rows.count == 2)
+}
+
+@Test func cursorHandlesRenamedFieldsAndMissingDetails() async throws {
+    let db = Catalogs()
+    try db.cursor()
+    try db.execute(cursorDB, """
+        ALTER TABLE composerHeaders RENAME COLUMN composerId TO composer_id;
+        ALTER TABLE composerHeaders RENAME COLUMN isSubagent TO is_subagent;
+        ALTER TABLE composerHeaders DROP COLUMN lastUpdatedAt;
+        """)
+    let reader = RecentSessions(home: db.home)
+    let renamed = await reader.snapshot(now: clock)
+    #expect(renamed.warnings.isEmpty)
+    #expect(renamed.rows.count == 4)
+    try db.execute(cursorDB, "DROP TABLE cursorDiskKV")
+    let partial = await reader.snapshot(now: clock)
+    #expect(partial.warnings == [.cursor])
+    #expect(Set(partial.rows.map(\.id.id)) == ["blocked", "plan"])
+    try db.execute(cursorDB, """
+        CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value);
+        INSERT INTO cursorDiskKV VALUES ('composerData:same','{"status":"completed"}');
+        """)
+    let repaired = await reader.snapshot(now: clock)
+    #expect(repaired.warnings.isEmpty)
+    #expect(repaired.rows.first { $0.id.id == "same" }?.state == .ready(stoppedEarly: false))
+}

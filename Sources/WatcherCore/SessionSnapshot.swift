@@ -3,6 +3,7 @@ import Foundation
 public enum SessionWarning: String, Sendable, CaseIterable {
     case claude = "Some Claude sessions couldn’t be read."
     case codex = "The Codex session database couldn’t be read."
+    case codexFallback = "Using Codex logs from the last 7 days. Some sessions may be missing."
     case codexLog = "Some Codex session logs couldn’t be read."
     case cloud = "Codex cloud status may be incomplete."
     case cursor = "Some Cursor sessions couldn’t be read."

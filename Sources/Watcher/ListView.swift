@@ -110,9 +110,10 @@ struct ListView: View {
                         .overlay(alignment: .bottom) { Rule() }
                 }
                 if !list.notices.isEmpty {
+                    let tint = list.hasWarning ? Theme.warning : Theme.dim
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Theme.warning)
+                        Image(systemName: list.hasWarning ? "exclamationmark.triangle.fill" : "info.circle")
+                            .foregroundStyle(tint)
                             .accessibilityHidden(true)
                         Text(list.notices.map(\.message).joined(separator: "\n"))
                             .foregroundStyle(Theme.title)
@@ -121,7 +122,7 @@ struct ListView: View {
                     .font(Theme.text(12))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(11)
-                    .background(Theme.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+                    .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
                     .padding(.vertical, 6)
                 } else if model.isEmpty {
                     Text("Nothing needs you")

@@ -10,9 +10,9 @@ struct StatusPill: View {
         let model = list.model
         HStack(spacing: 9) {
             if !list.notices.isEmpty {
-                Image(systemName: "exclamationmark.triangle.fill")
+                Image(systemName: list.hasWarning ? "exclamationmark.triangle.fill" : "info.circle")
                     .font(.system(size: 11))
-                    .foregroundStyle(Theme.warning)
+                    .foregroundStyle(list.hasWarning ? Theme.warning : Theme.dim)
             }
             if !model.needsYou.isEmpty {
                 count(model.needsYou.count, Theme.bright, spacing: 6) {
