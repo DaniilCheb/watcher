@@ -37,6 +37,7 @@ public actor RecentSessions {
     private var sawClaude = false
     private var sawLocal = false
     private var sawCloud = false
+    private var sawCloudSettings = false
     private var seenCatalogs = Set<AgentApp>()
     private var codexUsage: CodexUsage?
     private var claudeLimitedUntil: Date?
@@ -237,7 +238,7 @@ public actor RecentSessions {
     }
 
     /// Try the newest compatible schema first. Old databases can remain after an upgrade.
-    private func localThreads() -> [Thread] {
+    private func localThreads(now: Date) -> [Thread] {
         let root = home.appending(path: ".codex")
         let files = contents(root, warning: .codex)
         let candidates = files.compactMap { url -> (Int, URL)? in
@@ -249,18 +250,17 @@ public actor RecentSessions {
         if candidates.isEmpty && (sawLocal || files.contains { $0.lastPathComponent == "sessions" }) {
             warnings.insert(.codex)
         }
-        for (_, url) in candidates {
-            var threads: [Thread] = []
+        var catalog: [Thread] = []
+        for (index, candidate) in candidates.enumerated() {
+            let url = candidate.1
             do {
-                var columns: Set<String> = []
-                try query(url, "PRAGMA table_info(threads)") {
-                    if let name = text($0, 1) { columns.insert(name) }
-                }
+                let columns = try columns(url, table: "threads")
                 guard columns.isSuperset(of: ["id", "rollout_path", "source", "archived"]) else {
                     warnings.insert(.codex)
                     continue
                 }
                 let optional = ["name", "title", "cwd"].map { columns.contains($0) ? $0 : "NULL" }
+                var threads: [Thread] = []
                 try query(url, """
                     SELECT id, rollout_path, \(optional.joined(separator: ", "))
                     FROM threads WHERE source = 'vscode' AND archived = 0
@@ -270,20 +270,36 @@ public actor RecentSessions {
                     threads.append(Thread(id: id, name: name, folder: text(statement, 4), path: text(statement, 1)))
                 }
                 sawLocal = true
-                return threads
+                if index == 0 { return threads }
+                catalog = threads
+                break
             } catch { warnings.insert(.codex) }
         }
-        return []
+        // An older database can still provide titles, but misses work started since
+        // the upgrade. Prefer live rollouts with matching desktop session metadata.
+        guard warnings.contains(.codex) else { return [] }
+        let recent = CodexRollout.recent(in: root.appending(path: "sessions"), since: now - Self.recentWindow)
+        guard !recent.isEmpty else { return catalog }
+        sawLocal = true
+        warnings.remove(.codex)
+        warnings.insert(.codexFallback)
+        let names = Dictionary(catalog.compactMap { thread in
+            thread.name.map { (thread.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        let ids = Set(recent.map(\.id))
+        return recent.map { Thread(id: $0.id, name: names[$0.id], folder: $0.folder, path: $0.url.path) }
+            + catalog.filter { !ids.contains($0.id) }
     }
 
     private func codexRows(now: Date) -> [Row] {
+        let threads = localThreads(now: now)
         let imported = importedThreads()
         var logs = Set<URL>()
         var rows: [Row] = []
         var usage: CodexUsage?
         defer { codexUsage = usage }
         // Finish the SQLite read before touching any log files.
-        for thread in localThreads() where !imported.contains(thread.id) {
+        for thread in threads where !imported.contains(thread.id) {
             guard let path = thread.path, path.hasPrefix("/") else { warnings.insert(.codexLog); continue }
             let log = URL(filePath: path)
             logs.insert(log)
@@ -318,6 +334,7 @@ public actor RecentSessions {
             rows.append(Row(id: key, title: title(thread.name, folder: thread.folder), project: project(thread.folder),
                             state: state, summary: summary, since: since, link: sessionLink(for: key, hostSessionID: nil)))
         }
+        if rows.isEmpty, warnings.remove(.codexFallback) != nil { warnings.insert(.codex) }
         logReader.retain(logs)
         return rows
     }
@@ -330,7 +347,7 @@ public actor RecentSessions {
         // Only the chat and the time are read, since the entry also holds a private token.
         let lifetime: TimeInterval = 4 * 3600
         var turns: [String: Date] = [:]
-        read(".codex/.codex-global-state.sqlite", """
+        let settingsReadable = read(".codex/.codex-global-state.sqlite", """
             SELECT json_extract(entry.key, '$[1]'), json_extract(entry.value, '$.expiresAtMs')
             FROM settings, json_each(settings.value) AS entry
             WHERE settings.key = 'chatgpt-conversation-resume-tokens-v1'
@@ -339,6 +356,8 @@ public actor RecentSessions {
             guard let id = text(query, 0), expires > now else { return }
             turns[id] = max(turns[id] ?? .distantPast, expires - lifetime)
         }
+        if settingsReadable { sawCloudSettings = true }
+        else if sawCloudSettings { warnings.insert(.cloud) }
         // Codex also notes working chats when it quits, but can leave old notes behind.
         var active: [String: Date] = [:]
         read(catalog, "SELECT thread_id, observed_at_ms FROM active_chat_turns") { query in
@@ -351,19 +370,27 @@ public actor RecentSessions {
         }
         var rows: [Row] = []
         var listed: Set<String> = []
+        let activityIncomplete = warnings.contains(.cloud)
+        let fields = try? columns(home.appending(path: catalog), table: "local_thread_catalog")
+        let displayTitle = fields?.contains("display_title") == true ? "display_title" : "NULL"
         // No limit here: a chat that just started again is still listed under its previous turn's time.
         let readable = read(catalog, """
-            SELECT thread_id, display_title, source_updated_at,
+            SELECT thread_id, \(displayTitle), source_updated_at,
               source_kind = 'chatgpt' AND conversation_origin = 'tpp' AND missing_candidate = 0
             FROM local_thread_catalog
             """) { query in
             guard let id = text(query, 0) else { return }
             listed.insert(id)
             guard sqlite3_column_int(query, 3) == 1 else { return }
+            guard [SQLITE_INTEGER, SQLITE_FLOAT].contains(sqlite3_column_type(query, 2)) else {
+                warnings.insert(.cloud)
+                return
+            }
             let saved = Date(timeIntervalSince1970: sqlite3_column_double(query, 2))
             // The chat is saved again when the turn ends.
             let started = turns[id].flatMap { $0 > saved ? $0 : nil } ?? active.first { $0.key.hasSuffix(id) }?.value
-            rows.append(row(id, text(query, 1), started == nil ? .ready(stoppedEarly: false) : .running, since: started ?? saved))
+            let idle: SessionState = activityIncomplete ? .unknown : .ready(stoppedEarly: false)
+            rows.append(row(id, text(query, 1), started == nil ? idle : .running, since: started ?? saved))
         }
         // Codex lists a new chat, with its title, only when its first turn ends.
         // An empty list means it couldn't be read, so nothing can be called new.
@@ -411,23 +438,42 @@ public actor RecentSessions {
         catalog(.cursor, path: "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
                 warning: .cursor) { file in
             let cutoff = Int64((now.timeIntervalSince1970 - Self.recentWindow) * 1000)
+            let headers = try columns(file, table: "composerHeaders")
+            guard headers.contains("value") else { throw CocoaError(.fileReadCorruptFile) }
+            // Only interpolate known field names. Cursor duplicates some of these
+            // fields in the header JSON. Keep the fast column path when possible.
+            func field(_ name: String, _ alternate: String) -> String {
+                if headers.contains(name) { return "h.\(name)" }
+                if headers.contains(alternate) { return "h.\(alternate)" }
+                return "CASE WHEN json_valid(h.value) THEN json_extract(h.value, '$.\(name)') END"
+            }
+            let composer = field("composerId", "composer_id")
+            let updated = field("lastUpdatedAt", "last_updated_at")
+            let created = field("createdAt", "created_at")
+            let archived = field("isArchived", "is_archived")
+            let child = field("isSubagent", "is_subagent")
             // Use the small header table first. Look up only recent composer statuses by key.
             let hasDetails = try columns(file, table: "cursorDiskKV").isSuperset(of: ["key", "value"])
             let status = hasDetails ? """
                 (SELECT CASE WHEN json_valid(d.value) THEN json_extract(d.value, '$.status') END
-                 FROM cursorDiskKV d WHERE d.key = 'composerData:' || h.composerId)
+                 FROM cursorDiskKV d WHERE d.key = 'composerData:' || (\(composer)))
                 """ : "NULL"
             var rows: [Row] = []
             try query(file, """
-                SELECT h.composerId, coalesce(h.lastUpdatedAt, h.createdAt), h.value, \(status)
+                SELECT \(composer), coalesce(\(updated), \(created)) AS activityTime, h.value, \(status),
+                       \(archived), \(child)
                 FROM composerHeaders h
-                WHERE h.isArchived = 0 AND h.isSubagent = 0
-                  AND coalesce(h.lastUpdatedAt, h.createdAt) >= \(cutoff)
+                WHERE (\(archived)) IS NOT 1 AND (\(child)) IS NOT 1
+                  AND (activityTime >= \(cutoff) OR activityTime IS NULL)
                 """) { q in
-                guard let id = text(q, 0), !id.isEmpty, let raw = text(q, 2),
+                // Missing filters are not proof that this is a visible parent.
+                guard text(q, 4) == "0", text(q, 5) == "0",
+                      [SQLITE_INTEGER, SQLITE_FLOAT].contains(sqlite3_column_type(q, 1)),
+                      let id = text(q, 0), !id.isEmpty, let raw = text(q, 2),
                       let header = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
                 else { warnings.insert(.cursor); return }
-                guard header["isDraft"] as? Bool != true, header["isProject"] as? Bool != true,
+                guard header["isArchived"] as? Bool != true, header["isSubagent"] as? Bool != true,
+                      header["isDraft"] as? Bool != true, header["isProject"] as? Bool != true,
                       header["isBestOfNSubcomposer"] as? Bool != true, header["subagentInfo"] as? [String: Any] == nil,
                       header["unifiedMode"] as? String != "chat" else { return }
                 let since = Date(timeIntervalSince1970: sqlite3_column_double(q, 1) / 1000)
@@ -437,7 +483,7 @@ public actor RecentSessions {
                 } else if header["hasPendingPlan"] as? Bool == true {
                     state = .needsYou(.plan)
                 } else {
-                    switch text(q, 3) {
+                    switch text(q, 3) ?? header["status"] as? String {
                     case "generating": state = activeState(since: since, now: now)
                     case "aborted", "cancelled": state = .ready(stoppedEarly: true)
                     case "completed": state = .ready(stoppedEarly: false)
@@ -447,7 +493,10 @@ public actor RecentSessions {
                             state = activeState(since: started, now: now)
                         } else if header["hasUnreadMessages"] as? Bool == true {
                             state = .ready(stoppedEarly: false)
-                        } else { return }
+                        } else {
+                            if !hasDetails { warnings.insert(.cursor) }
+                            return
+                        }
                     default: state = .unknown
                     }
                 }

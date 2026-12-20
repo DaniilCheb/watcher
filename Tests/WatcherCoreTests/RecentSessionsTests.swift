@@ -557,3 +557,96 @@ private func limitStop(resets: Date) -> String {
     try home.write("Library/Application Support/Watcher/claude-usage.json", "{\"windows\": [")
     #expect(await RecentSessions(home: home.url).snapshot().usage.claude == ClaudeUsage(limitedUntil: nil))
 }
+
+@MainActor @Test func codexUsesRecentDesktopLogsUntilCatalogRecovers() async throws {
+    let home = Home()
+    let reader = RecentSessions(home: home.url)
+    let directory = ".codex/sessions/2026/12/15"
+    func rollout(_ id: String, source: String = "vscode", folder: String = "project") throws -> String {
+        let path = "\(directory)/rollout-2026-12-15T08-20-33-\(id).jsonl"
+        let meta = #"{"type":"session_meta","payload":{"id":"\#(id)","source":"\#(source)","cwd":"/work/\#(folder)"}}"#
+        try home.write(path, [meta, marker("task_started"), usageEvent(35), ""].joined(separator: "\n"))
+        return path
+    }
+    _ = try rollout(codexID)
+    _ = try rollout(UUID().uuidString, source: "cli")
+    _ = try rollout(UUID().uuidString, source: "subagent")
+    let imported = UUID().uuidString
+    _ = try rollout(imported)
+    try home.write(".codex/external_agent_session_imports.json", #"{"imported_thread_id":"\#(imported)"}"#)
+    let old = try rollout(UUID().uuidString)
+    try FileManager.default.setAttributes([.modificationDate: Date.now - 8 * 86400],
+                                          ofItemAtPath: home.url.appending(path: old).path)
+    try home.write(".codex/state_6.sqlite", "invalid")
+    let fallback = await reader.snapshot()
+    #expect(fallback.rows.map(\.id.id) == [codexID])
+    #expect(fallback.rows.first?.state == .running)
+    #expect(fallback.rows.first?.project == "project")
+    #expect(fallback.usage.codex?.percent == 35)
+    #expect(fallback.warnings == [.codexFallback])
+    let list = SessionList()
+    list.update(fallback)
+    #expect(!list.hasWarning)
+    #expect(list.spokenSummary.contains(SessionWarning.codexFallback.message))
+    list.update(SessionSnapshot(rows: fallback.rows, warnings: [.codexFallback, .cursor]))
+    #expect(list.hasWarning)
+
+    try home.codex([marker("task_complete")])
+    let older = await reader.snapshot()
+    #expect(older.rows.map(\.state) == [.running])
+    #expect(older.rows.first?.title == "Thread")
+    try FileManager.default.removeItem(at: home.url.appending(path: ".codex/state_6.sqlite"))
+    let repaired = await reader.snapshot()
+    #expect(repaired.warnings.isEmpty)
+    #expect(repaired.rows.map(\.state) == [.ready(stoppedEarly: false)])
+}
+
+@Test func codexFallbackVerifiesIdentityAndDefersToAHealthyEmptyIndex() async throws {
+    let home = Home()
+    let reader = RecentSessions(home: home.url)
+    let file = "rollout-2026-12-15T08-20-33-\(codexID).jsonl"
+    let path = ".codex/sessions/2026/12/15/\(file)"
+    let log = #"{"type":"session_meta","payload":{"id":"\#(codexID)","source":"vscode"}}"# + "\n" + marker("task_started") + "\n"
+    try home.write(".codex/archived_sessions/\(file)", log)
+    try home.write(".codex/sessions/rollout-\(UUID().uuidString).jsonl", log)
+    try home.write(path, marker("task_started") + "\n")
+    let unverified = await reader.snapshot()
+    #expect(unverified.rows.isEmpty)
+    #expect(unverified.warnings == [.codex])
+    try home.write(path, log)
+    #expect(await reader.rows().map(\.state) == [.running])
+    try home.write(path, log + marker("task_complete") + "\n")
+    #expect(await reader.rows().map(\.state) == [.ready(stoppedEarly: false)])
+    try home.codex([marker("task_started")])
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    try #require(sqlite3_open(home.url.appending(path: ".codex/state_5.sqlite").path, &db) == SQLITE_OK)
+    try #require(sqlite3_exec(db, "UPDATE threads SET archived = 1", nil, nil, nil) == SQLITE_OK)
+    let archived = await reader.snapshot()
+    #expect(archived.rows.isEmpty)
+    #expect(archived.warnings.isEmpty)
+}
+
+@Test func codexCloudToleratesMissingTitleAndAvoidsFalseCompletion() async throws {
+    let home = Home()
+    try home.cloud()
+    let reader = RecentSessions(home: home.url)
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    try #require(sqlite3_open(home.url.appending(path: ".codex/sqlite/codex.db").path, &db) == SQLITE_OK)
+    try #require(sqlite3_exec(db, "ALTER TABLE local_thread_catalog DROP COLUMN display_title", nil, nil, nil) == SQLITE_OK)
+    let untitled = await reader.snapshot()
+    #expect(untitled.rows.map(\.title) == ["Untitled session"])
+    #expect(untitled.warnings.isEmpty)
+    try #require(sqlite3_exec(db, "DROP TABLE active_chat_turns", nil, nil, nil) == SQLITE_OK)
+    let uncertain = await reader.snapshot()
+    #expect(uncertain.rows.map(\.state) == [.unknown])
+    #expect(uncertain.warnings.contains(.cloud))
+    try home.cloudTurn(started: now - 60)
+    #expect(await reader.rows(now: now).map(\.state) == [.running])
+    try #require(sqlite3_exec(db, "CREATE TABLE active_chat_turns(thread_id, observed_at_ms INTEGER)", nil, nil, nil) == SQLITE_OK)
+    let repaired = await reader.snapshot(now: now)
+    #expect(repaired.warnings.isEmpty)
+    try FileManager.default.removeItem(at: home.url.appending(path: ".codex/.codex-global-state.sqlite"))
+    #expect(await reader.rows(now: now).map(\.state) == [.unknown])
+}

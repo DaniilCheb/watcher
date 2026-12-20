@@ -27,6 +27,7 @@ Watcher builds locally, installs in Applications, and opens in the menu bar. The
 | Red dot | An agent needs input, permission or a plan review, or reported an error. |
 | Checkmark with a count | Completed or interrupted sessions are ready for review. |
 | Spinner | Sessions are running. Unknown states stay out of this count. |
+| Info circle | Watcher is using recent Codex logs because the current session database is unavailable. |
 | Amber triangle | Open the panel to see which data is missing or uncertain. |
 
 Watcher refreshes every ten seconds and when you open the panel. When Claude ends a turn with a question, it stays in **Needs you** while the matching summary is available, even after the session closes. You can mark it **Done**. Answer active requests in the corresponding app.
@@ -57,7 +58,9 @@ Watcher plays a chime when an agent finishes successfully, including when Claude
 | Installation stops at an existing app | Watcher refuses to replace a different app or a symbolic link. Choose a different destination. |
 | Swift build fails | Run `swift --version` and check for Swift 6 or later. Update Xcode or the Command Line Tools if needed. |
 
-Apps can change their file formats. Watcher checks compatible Codex state databases from newest to oldest and warns about read failures. Archived or deleted source records can disappear from the list.
+Watcher retries on each refresh. If the newest Codex database is unreadable, Watcher checks older compatible databases and looks for desktop session logs modified in the last seven days under `~/.codex/sessions`. Older sessions may be missing and some titles may show the folder name. Cloud chats still depend on the cloud catalog. If Watcher loses access to activity data, affected chats show **Status unknown**.
+
+Cursor can recover missing fields from its saved session headers. Watcher skips sessions when it cannot verify whether they are archived or belong to a helper. Changes to required tables or log formats can still require a Watcher update.
 
 ## Update or remove
 

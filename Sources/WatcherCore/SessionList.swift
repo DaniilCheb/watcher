@@ -22,6 +22,7 @@ public final class SessionList {
     public private(set) var usage = Usage()
     private var saveFailed = false
     public var notices: [SessionWarning] { warnings + (saveFailed && !warnings.contains(.saved) ? [.saved] : []) }
+    public var hasWarning: Bool { notices.contains { $0 != .codexFallback } }
 
     public var spokenSummary: String {
         if notices.isEmpty { return model.spokenSummary }
