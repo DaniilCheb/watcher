@@ -11,6 +11,10 @@ struct CodexRollout {
         struct Metadata: Decodable {
             let id, source: String
             let cwd: String?
+            let git: Git?
+        }
+        struct Git: Decodable {
+            let branch: String?
         }
         let type: String
         let payload: Metadata
@@ -39,6 +43,12 @@ struct CodexRollout {
                   seen.insert(header.payload.id).inserted else { return nil }
             return Self(id: header.payload.id, folder: header.payload.cwd, url: file)
         }
+    }
+
+    /// The branch the thread started on. Nil until the log's first line is complete.
+    static func branch(in url: URL) -> String?? {
+        guard let header = try? header(in: url) else { return nil }
+        return .some(header.payload.git?.branch)
     }
 
     private static func header(in url: URL) throws -> Header? {

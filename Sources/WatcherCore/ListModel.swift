@@ -4,6 +4,8 @@ public struct Row: Identifiable, Equatable, Sendable {
     public var id: SessionKey
     public var title: String
     public var project: String
+    /// The git branch the agent works in. Nil on the main branch, outside git, or when the app doesn't save it.
+    public var branch: String?
     public var state: SessionState
     /// The agent's own summary. Only shown on finished rows.
     public var summary: String?
@@ -11,10 +13,11 @@ public struct Row: Identifiable, Equatable, Sendable {
     /// Opens the session in its own app.
     public var link: URL?
 
-    public init(id: SessionKey, title: String, project: String, state: SessionState, summary: String? = nil, since: Date, link: URL? = nil) {
+    public init(id: SessionKey, title: String, project: String, branch: String? = nil, state: SessionState, summary: String? = nil, since: Date, link: URL? = nil) {
         self.id = id
         self.title = title
         self.project = project
+        self.branch = branch
         self.state = state
         self.summary = summary
         self.since = since

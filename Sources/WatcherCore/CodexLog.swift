@@ -45,45 +45,23 @@ struct CodexLogReader {
     /// The newest usage in the latest turn of a log already read by `lastTurn(in:)`.
     func usage(in url: URL) -> CodexUsage? { cache[url]?.usage }
 
-    /// Walk complete JSONL records backwards. A turn can span any number of blocks.
-    /// Keep a split record as fragments to avoid repeatedly copying a long line.
     /// Stop at the latest turn's start: older usage is already superseded.
     private static func scan(_ file: FileHandle, size: UInt64) throws -> (Turn?, CodexUsage?) {
         var turn: Turn?
         var usage: CodexUsage?
-        var offset = size
-        var fragments: [Data] = []
-        while offset > 0 {
-            let count = min(offset, 64 * 1024)
-            offset -= count
-            try file.seek(toOffset: offset)
-            guard let block = try file.read(upToCount: Int(count)), block.count == count else {
-                throw CocoaError(.fileReadUnknown)
+        try file.readLinesBackwards(from: size) { line in
+            switch try decode(line) {
+            case .turn(let found)?:
+                if turn != nil { return false }
+                turn = found
+                if usage != nil { return false }
+                if case .started = found { return false }
+            case .usage(let found)?:
+                if usage == nil { usage = found }
+                if turn != nil { return false }
+            case nil: break
             }
-            var end = block.endIndex
-            while end > block.startIndex {
-                let newline = block[..<end].lastIndex(of: 10)
-                let start = newline.map { $0 + 1 } ?? block.startIndex
-                if newline == nil && offset > 0 {
-                    fragments.append(block[start..<end])
-                    break
-                }
-                var line = block[start..<end]
-                for fragment in fragments.reversed() { line.append(fragment) }
-                fragments.removeAll(keepingCapacity: true)
-                switch try decode(line) {
-                case .turn(let found)?:
-                    if turn != nil { return (turn, usage) }
-                    turn = found
-                    if usage != nil { return (turn, usage) }
-                    if case .started = found { return (turn, usage) }
-                case .usage(let found)?:
-                    if usage == nil { usage = found }
-                    if turn != nil { return (turn, usage) }
-                case nil: break
-                }
-                end = newline ?? block.startIndex
-            }
+            return true
         }
         return (turn, usage)
     }
