@@ -24,12 +24,11 @@ identity="${WATCHER_SIGN_IDENTITY:--}"
 sign=(--force --sign "$identity" --identifier local.watcher.app)
 if [[ "$identity" != "-" ]]; then sign+=(--options runtime --timestamp); fi
 codesign "${sign[@]}" "$app"
+codesign --verify --strict "$app"
 ditto --noextattr --norsrc "$app" "$copy/Watcher.app"
-codesign --verify --strict "$copy/Watcher.app"
 swift scripts/replace-app.swift build "$PWD/build/Watcher.app" "$copy/Watcher.app"
-# Finder may add metadata when the staged bundle moves into Documents.
-if xattr -p com.apple.FinderInfo build/Watcher.app >/dev/null 2>&1; then
-    xattr -d com.apple.FinderInfo build/Watcher.app
-fi
-codesign --verify --strict build/Watcher.app
+# iCloud and Finder can tag anything in Documents at any moment, and --strict rejects those tags.
+# The strict check ran above, outside Documents. This one still catches a damaged or altered copy.
+# install.sh and release.sh copy the app without tags and check it strictly again.
+codesign --verify build/Watcher.app
 printf '%s\n' "$PWD/build/Watcher.app"
