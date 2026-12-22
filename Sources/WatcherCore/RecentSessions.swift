@@ -5,6 +5,8 @@ import SQLite3
 public actor RecentSessions {
     private struct ClaudeDetail {
         var title, summary, folder: String?
+        /// Where Claude works now: a worktree, or the same as `folder`.
+        var workingFolder: String?
         var archived, asksUser: Bool
         var lastActivity: Date?
         /// Set when the latest message ended in an error: `.limit` for a usage limit, otherwise `.error`.
@@ -33,6 +35,8 @@ public actor RecentSessions {
     private let finishedLimit: Int?
     private var detailCache: [URL: (modified: Date, detail: ClaudeDetail)] = [:]
     private var logReader = CodexLogReader()
+    private var transcripts = ClaudeTranscriptReader()
+    private var codexBranches: [URL: String?] = [:]
     private var warnings = Set<SessionWarning>()
     private var sawClaude = false
     private var sawLocal = false
@@ -126,7 +130,8 @@ public actor RecentSessions {
             let key = SessionKey(app: .claude, id: id)
             let folder = detail?.folder ?? live["cwd"] as? String
             return Row(id: key, title: title(detail?.title ?? live["name"] as? String, folder: folder),
-                       project: project(folder), state: state, summary: detail?.summary.map { oneLine($0, limit: 200) },
+                       project: project(folder), branch: claudeBranch(id, folders: [live["cwd"] as? String, detail?.workingFolder]),
+                       state: state, summary: detail?.summary.map { oneLine($0, limit: 200) },
                        since: since, link: sessionLink(for: key, hostSessionID: host))
         }
         let live = Set(rows.map(\.id.id))
@@ -139,6 +144,7 @@ public actor RecentSessions {
             if detail.archived { reviews[id] = nil; continue }
             let key = SessionKey(app: .claude, id: id)
             rows.append(Row(id: key, title: title(detail.title, folder: detail.folder), project: project(detail.folder),
+                            branch: claudeBranch(id, folders: [detail.workingFolder]),
                             state: detail.finishedState(now: now), summary: detail.summary.map { oneLine($0, limit: 200) },
                             since: review.since, link: sessionLink(for: key, hostSessionID: review.host)))
         }
@@ -150,6 +156,14 @@ public actor RecentSessions {
             } catch { warnings.insert(.saved) }
         }
         return rows
+    }
+
+    private func claudeBranch(_ id: String, folders: [String?]) -> String? {
+        for case let folder? in folders {
+            let file = ClaudeTranscriptReader.file(id: id, folder: folder, home: home)
+            if let branch = transcripts.branch(in: file) { return sideBranch(branch) }
+        }
+        return nil
     }
 
     /// The latest reset among limits still running. A limit resets within a week,
@@ -224,6 +238,7 @@ public actor RecentSessions {
         let stopped: Reason? = !failed ? nil : planLimit.map { .limit(resets: date($0["resetsAt"])) } ?? .error
         let detail = ClaudeDetail(title: saved["title"] as? String, summary: summary,
                                   folder: saved["originCwd"] as? String ?? saved["cwd"] as? String,
+                                  workingFolder: saved["cwd"] as? String,
                                   archived: saved["isArchived"] as? Bool ?? false, asksUser: asksUser,
                                   lastActivity: date(saved["lastActivityAt"]), stopped: stopped)
         detailCache[file] = (modified, detail)
@@ -234,7 +249,7 @@ public actor RecentSessions {
 
     private struct Thread {
         let id: String
-        let name, folder, path: String?
+        let name, folder, path, branch: String?
     }
 
     /// Try the newest compatible schema first. Old databases can remain after an upgrade.
@@ -259,7 +274,7 @@ public actor RecentSessions {
                     warnings.insert(.codex)
                     continue
                 }
-                let optional = ["name", "title", "cwd"].map { columns.contains($0) ? $0 : "NULL" }
+                let optional = ["name", "title", "cwd", "git_branch"].map { columns.contains($0) ? $0 : "NULL" }
                 var threads: [Thread] = []
                 try query(url, """
                     SELECT id, rollout_path, \(optional.joined(separator: ", "))
@@ -267,7 +282,8 @@ public actor RecentSessions {
                     """) { statement in
                     guard let id = text(statement, 0), !id.isEmpty else { warnings.insert(.codex); return }
                     let name = text(statement, 2).flatMap { $0.isEmpty ? nil : $0 } ?? text(statement, 3)
-                    threads.append(Thread(id: id, name: name, folder: text(statement, 4), path: text(statement, 1)))
+                    threads.append(Thread(id: id, name: name, folder: text(statement, 4), path: text(statement, 1),
+                                          branch: text(statement, 5)))
                 }
                 sawLocal = true
                 if index == 0 { return threads }
@@ -287,7 +303,7 @@ public actor RecentSessions {
             thread.name.map { (thread.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         let ids = Set(recent.map(\.id))
-        return recent.map { Thread(id: $0.id, name: names[$0.id], folder: $0.folder, path: $0.url.path) }
+        return recent.map { Thread(id: $0.id, name: names[$0.id], folder: $0.folder, path: $0.url.path, branch: nil) }
             + catalog.filter { !ids.contains($0.id) }
     }
 
@@ -332,11 +348,21 @@ public actor RecentSessions {
             }
             let key = SessionKey(app: .codex, id: thread.id)
             rows.append(Row(id: key, title: title(thread.name, folder: thread.folder), project: project(thread.folder),
+                            branch: sideBranch(thread.branch ?? codexBranch(in: log)),
                             state: state, summary: summary, since: since, link: sessionLink(for: key, hostSessionID: nil)))
         }
         if rows.isEmpty, warnings.remove(.codexFallback) != nil { warnings.insert(.codex) }
         logReader.retain(logs)
+        codexBranches = codexBranches.filter { logs.contains($0.key) }
         return rows
+    }
+
+    /// Codex notes the branch once, on the log's first line, so a log is read for it once.
+    private func codexBranch(in log: URL) -> String? {
+        if let known = codexBranches[log] { return known }
+        guard let found = CodexRollout.branch(in: log) else { return nil }
+        codexBranches[log] = .some(found)
+        return found
     }
 
     /// Codex chats without a local folder. They run in the cloud, so only Codex's own catalog lists them.
@@ -506,11 +532,20 @@ public actor RecentSessions {
                 let cloudID = (header["createdFromBackgroundAgent"] as? [String: Any])?["bcId"] as? String
                 let key = SessionKey(app: .cursor, id: id)
                 rows.append(Row(id: key, title: title(header["name"] as? String, folder: folder),
-                                project: project(folder), state: state, since: since,
-                                link: sessionLink(for: key, hostSessionID: cloudID)))
+                                project: project(folder), branch: sideBranch(cursorBranch(header)), state: state,
+                                since: since, link: sessionLink(for: key, hostSessionID: cloudID)))
             }
             return rows
         }
+    }
+
+    private func cursorBranch(_ header: [String: Any]) -> String? {
+        if let active = (header["activeBranch"] as? [String: Any])?["branchName"] as? String { return active }
+        let tracked = (header["trackedGitRepos"] as? [[String: Any]] ?? [])
+            .flatMap { $0["branches"] as? [[String: Any]] ?? [] }
+            .max { ($0["lastInteractionAt"] as? Double ?? 0) < ($1["lastInteractionAt"] as? Double ?? 0) }
+        return tracked?["branchName"] as? String
+            ?? header["committedToBranch"] as? String ?? header["createdOnBranch"] as? String
     }
 
     private func activeState(since: Date, now: Date) -> SessionState {
@@ -654,6 +689,11 @@ public actor RecentSessions {
 
     private func project(_ folder: String?) -> String {
         folder.map { URL(filePath: $0).lastPathComponent } ?? "Unknown folder"
+    }
+
+    /// Leaves out the main branch, where most work happens, and "HEAD", which Claude saves when there's no branch.
+    private func sideBranch(_ name: String?) -> String? {
+        name.flatMap { ["", "HEAD", "main", "master"].contains($0) ? nil : $0 }
     }
 
     private func title(_ saved: String?, folder: String?) -> String {

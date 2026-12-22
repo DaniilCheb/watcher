@@ -364,7 +364,7 @@ private struct RowView: View {
                     line(detail, size: 12, height: 15, style == .card ? Theme.cardDetail : style == .quiet ? Theme.label : Theme.detail)
                         .padding(.top, 1)
                 }
-                line(row.source, size: 11, height: 14, style == .card ? Theme.cardSource : Theme.source)
+                sourceLine
                     .padding(.top, row.detail == nil ? 1 : 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -391,6 +391,22 @@ private struct RowView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var sourceLine: some View {
+        let color = style == .card ? Theme.cardSource : Theme.source
+        return HStack(spacing: 8) {
+            line(row.source, size: 11, height: 14, color).layoutPriority(1)
+            if let branch = row.branch {
+                HStack(spacing: 3) {
+                    BranchIcon(size: 11, color: Theme.branch)
+                    // Branches often share a prefix, so keep both ends.
+                    Text(branch).font(Theme.text(11)).lineLimit(1).truncationMode(.middle)
+                }
+                .foregroundStyle(color)
+                .frame(height: 14)
+            }
+        }
+    }
+
     private var rowButton: some View {
         Button { open(row) } label: {
             RoundedRectangle(cornerRadius: 9)
@@ -398,8 +414,8 @@ private struct RowView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help([row.title, row.detail].compactMap(\.self).joined(separator: "\n"))
-        .accessibilityLabel([row.title, row.detail, row.source].compactMap(\.self).joined(separator: ", "))
+        .help([row.title, row.detail, row.branch.map { "Branch: \($0)" }].compactMap(\.self).joined(separator: "\n"))
+        .accessibilityLabel([row.title, row.detail, row.source, row.branch.map { "branch \($0)" }].compactMap(\.self).joined(separator: ", "))
         .accessibilityHint(row.link == nil ? "Opens \(row.id.app.name)" : "Opens this session in \(row.id.app.name)")
         // Fills half the gap to the next row, so there is no dead space between them.
         .padding(.vertical, style == .card ? 0 : style == .plain ? -8 : -6)

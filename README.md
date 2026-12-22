@@ -30,6 +30,8 @@ Watcher builds locally, installs in Applications, and opens in the menu bar. The
 | Info circle | Watcher is using recent Codex logs because the current session database is unavailable. |
 | Amber triangle | Open the panel to see which data is missing or uncertain. |
 
+A row shows its git branch when the agent works on one other than `main` or `master`. Hover over the row to read a long name in full. Claude's branch follows the session, Codex's is normally the one the thread started on, and Cursor's is the latest one it saved. Codex cloud chats and Antigravity don't show a branch.
+
 Watcher refreshes every ten seconds and when you open the panel. When Claude ends a turn with a question, it stays in **Needs you** while the matching summary is available, even after the session closes. You can mark it **Done**. Answer active requests in the corresponding app.
 
 Watcher plays a chime when an agent finishes successfully, including when Claude ends with a question. Several completions in one refresh play one sound. Startup, interruptions and permission requests stay silent. Use **Settings → Preview Completion Sound** to try it or turn it off with **Play Sound on Completion**.
@@ -45,8 +47,8 @@ Watcher plays a chime when an agent finishes successfully, including when Claude
 - **Cursor** — Watcher reads the desktop agent catalog in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`. It skips drafts, archived sessions, helpers and ordinary chat. Pending decisions and plans appear in **Needs you**. A cloud agent with a saved background agent ID opens directly. Local rows open Cursor.
 - **Google Antigravity** — Watcher reads the desktop app’s `~/.gemini/antigravity/conversation_summaries.db`. It skips child sessions. A saved waiting status appears in **Needs you**. A row opens the app. This reader requires the SQLite summary catalog and does not cover the separate IDE or CLI.
 - **Recent activity** — Cursor and Antigravity show the last seven days of activity. Their saved statuses can lag behind the apps. After 30 minutes without an update, a running session switches to **Status unknown**.
-- **Local files** — In addition to the catalogs above, Watcher reads `~/.claude/sessions`, `~/Library/Application Support/Claude/claude-code-sessions` and `~/.codex`. It opens SQLite databases read-only. It doesn't install hooks or send session data to a server. Selecting a row asks the corresponding app to open it.
-- **Storage** — Watcher saves session identifiers and timestamps for Done marks and Claude reviews in `~/Library/Application Support/Watcher`. It doesn't save titles, prompts, commands or summaries there. The panel can display titles, project names and summaries, so check it before screen sharing.
+- **Local files** — In addition to the catalogs above, Watcher reads `~/.claude/sessions`, `~/.claude/projects`, `~/Library/Application Support/Claude/claude-code-sessions` and `~/.codex`. From the Claude transcripts in `~/.claude/projects` it keeps only the branch name. It doesn't open your project folders. It opens SQLite databases read-only. It doesn't install hooks or send session data to a server. Selecting a row asks the corresponding app to open it.
+- **Storage** — Watcher saves session identifiers and timestamps for Done marks and Claude reviews in `~/Library/Application Support/Watcher`. It doesn't save titles, prompts, commands or summaries there. The panel can display titles, project names, branch names and summaries, so check it before screen sharing.
 
 ## Troubleshooting
 

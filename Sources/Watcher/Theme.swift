@@ -18,6 +18,8 @@ enum Theme {
     static let lamp = Color(hex: 0xD0423C)
     static let lampGlow = Color(hex: 0xE25C52)
     static let confirmed = Color(hex: 0x91E6BE)
+    /// Git prints the current branch in green. This is GitHub's green for dark backgrounds.
+    static let branch = Color(hex: 0x3FB950)
     static let warning = Color(hex: 0xF5C675)
     static let bright = Color(hex: 0xF4F4F2)
     static let dim = Color(hex: 0xC4C4C8)
@@ -75,6 +77,39 @@ struct CheckIcon: View {
         CheckMark()
             .stroke(color, style: StrokeStyle(lineWidth: weight * size / 24, lineCap: .round, lineJoin: .round))
             .frame(width: size, height: size)
+    }
+}
+
+/// The git branch symbol used by GitHub and most code editors.
+struct BranchIcon: View {
+    let size: CGFloat
+    let color: Color
+
+    var body: some View {
+        BranchMark()
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5 * size / 16, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+    }
+
+    private struct BranchMark: Shape {
+        func path(in rect: CGRect) -> Path {
+            let unit = rect.width / 16
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: rect.minX + x * unit, y: rect.minY + y * unit)
+            }
+            return Path { path in
+                for center in [point(4.25, 3.25), point(11.75, 3.25), point(4.25, 12.75)] {
+                    path.addEllipse(in: CGRect(x: center.x - 1.5 * unit, y: center.y - 1.5 * unit, width: 3 * unit, height: 3 * unit))
+                }
+                path.move(to: point(4.25, 4.75))
+                path.addLine(to: point(4.25, 11.25))
+                path.move(to: point(11.75, 4.75))
+                path.addLine(to: point(11.75, 6))
+                path.addQuadCurve(to: point(10, 7.75), control: point(11.75, 7.75))
+                path.addLine(to: point(6, 7.75))
+                path.addQuadCurve(to: point(4.25, 9.5), control: point(4.25, 7.75))
+            }
+        }
     }
 }
 

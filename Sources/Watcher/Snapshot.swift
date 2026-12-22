@@ -42,7 +42,7 @@ enum Snapshot {
     private static func rows(_ scenario: String?) -> [Row] {
         let sample = sampleRows(now: .now)
         func make(_ id: String, _ state: SessionState, _ summary: String? = nil) -> Row {
-            Row(id: SessionKey(app: .claude, id: id), title: id, project: "arcade", state: state, summary: summary, since: .now)
+            Row(id: SessionKey(app: .claude, id: id), title: id, project: "arcade", branch: id == "Lost session" ? "feature/a-very-long-branch-name-that-cannot-fit" : nil, state: state, summary: summary, since: .now)
         }
         switch scenario {
         case "empty": return []
