@@ -1,0 +1,118 @@
+name: Desktop (Linux and Windows)
+
+# Every push builds and tests both. A tag like v0.5.2 also publishes a GitHub release
+# with the Linux packages (.deb, .rpm, portable .tar.gz) and the Windows installer and zip.
+on:
+  push:
+    branches: [main, linux-windows]
+    tags: ["v*"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # The oldest supported Ubuntu, so the build runs on Linux from 2022 on (glibc 2.35).
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libxkbcommon-dev libx11-xcb-dev libxcb1-dev libgl1-mesa-dev rpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release -p watcher
+
+      - name: Packages
+        run: |
+          SKIP_BUILD=1 sh native/packaging/linux/build-deb.sh
+          SKIP_BUILD=1 sh native/packaging/linux/build-tar.sh
+          sh native/packaging/linux/build-rpm.sh
+          mkdir -p ../dist
+          cp target/deb/*.deb target/tar/*.tar.gz ../dist/
+          find target/rpm -name '*.rpm' -exec cp {} ../dist/ \;
+          ls -la ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watcher-linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release -p watcher
+
+      - name: Installer and zip
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Test-Path "$iscc\ISCC.exe")) { choco install innosetup -y --no-progress }
+            $env:PATH = "$iscc;$env:PATH"
+          }
+          iscc /DVersion=$version "/DSource=$PWD\target\release" native\packaging\windows\watcher.iss
+          New-Item -ItemType Directory -Force ..\dist | Out-Null
+          Copy-Item target\windows\*.exe ..\dist\
+          Compress-Archive -Path target\release\watcher.exe -DestinationPath "..\dist\Watcher-$version-windows-x64.zip"
+          Get-ChildItem ..\dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watcher-windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Watcher $TAG (Linux and Windows)" --notes "Linux: .deb for Debian, Ubuntu and Mint; .rpm for Fedora and RHEL; .tar.gz for any other distro (run ./install.sh). Windows: run the Setup .exe, or unzip watcher.exe. Needs Linux from 2022 or newer, or Windows 10/11."
