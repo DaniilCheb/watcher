@@ -1,0 +1,10 @@
+[package]
+name = "watcher-wintray"
+description = "Turns on Tauri's tray icon for Windows builds only. The Tauri packager reads the app's own features, so keeping it here stops Linux packages from requiring appindicator."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }

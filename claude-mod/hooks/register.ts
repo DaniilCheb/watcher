@@ -1,13 +1,23 @@
 import type { Register, EngineInterface, SessionRateLimit } from 'claude-code'
 
 // Watcher reads this file to fill its Claude usage ring.
-const FILE = 'Library/Application Support/Watcher/claude-usage.json'
+const FILE = 'Watcher/claude-usage.json'
+
+// Watcher's data folder: %APPDATA% on Windows, XDG data on Linux, Application Support on macOS.
+async function folder($: EngineInterface, home: string) {
+  const appData = await $.env.get('APPDATA')
+  if (appData) return appData
+  const xdgData = await $.env.get('XDG_DATA_HOME')
+  if (xdgData) return xdgData
+  if (await $.env.get('XDG_RUNTIME_DIR')) return `${home}/.local/share`
+  return `${home}/Library/Application Support`
+}
 
 async function save($: EngineInterface, windows: SessionRateLimit[]) {
   if (windows.length === 0) return
-  const home = await $.env.get('HOME')
+  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
   if (!home) return
-  const path = `${home}/${FILE}`
+  const path = `${await folder($, home)}/${FILE}`
   const body = JSON.stringify({
     version: 1,
     recordedAt: new Date(await $.clock.now()).toISOString(),
