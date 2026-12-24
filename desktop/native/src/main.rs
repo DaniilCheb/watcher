@@ -520,11 +520,12 @@ impl App {
             self.open = false;
             return;
         }
-        platform::after_show(p.window());
+        platform::after_show(p);
         p.invoke_focus_panel();
-        // The next frame slides the panel in.
+        // The panel slides in once the window is on screen (see after_show);
+        // this is only a fallback should that never be seen.
         let weak = p.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(16), move || {
+        slint::Timer::single_shot(Duration::from_millis(400), move || {
             if let Some(p) = weak.upgrade() {
                 p.set_shown(true);
             }
@@ -792,7 +793,8 @@ fn main() {
         slint::CloseRequestResponse::KeepWindowShown
     });
 
-    let tray = tray::Tray::new();
+    let mut tray = tray::Tray::new();
+    tray.set_reduce_motion(platform::reduce_motion());
     let worker = (!sample).then(|| {
         let mut sessions = RecentSessions::new(Paths::system(), None, Some(data.join("reviews.json")));
         sessions.tracking = settings.tracking.clone();
@@ -872,6 +874,12 @@ pub fn quit() {
     let _ = slint::quit_event_loop();
 }
 
+/// A press landed outside the open panel. Called on the event loop.
+#[allow(dead_code)]
+pub fn clicked_outside() {
+    with_app(|a| a.hide());
+}
+
 /// Called by the tray, from any thread.
 pub fn tray_clicked(anchor: Option<(f64, f64)>) {
     post(move |app| app.toggle_panel(anchor));
@@ -886,7 +894,55 @@ fn _assert_send() {
 
 /// For checking the look during development: `WATCHER_SNAPSHOT=file.png` saves what the panel
 /// drew a moment after it opened.
+/// Writes a picture of the panel, as RGBA turned into PNG.
+fn save_shot(p: &Panel, path: &std::path::Path) {
+    let Ok(shot) = p.window().take_snapshot() else { return eprintln!("snapshot failed") };
+    let Some(mut pixmap) = tiny_skia::Pixmap::new(shot.width(), shot.height()) else { return };
+    for (dst, src) in pixmap.pixels_mut().iter_mut().zip(shot.as_slice()) {
+        let a = src.a;
+        let pm = |c: u8| ((c as u16 * a as u16) / 255) as u8;
+        *dst = tiny_skia::PremultipliedColorU8::from_rgba(pm(src.r), pm(src.g), pm(src.b), a).unwrap();
+    }
+    if let Err(e) = pixmap.save_png(path) {
+        eprintln!("snapshot failed: {e}");
+    }
+}
+
+/// For checking motion: `WATCHER_FILM=dir` saves a frame every 16 ms from opening, and
+/// `WATCHER_FILM_PAGE=ms` switches to Tracking (and back, twice as late) to film the page change.
+fn film(panel: &Panel) {
+    let Some(dir) = std::env::var_os("WATCHER_FILM").map(PathBuf::from) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let page: Option<u64> = std::env::var("WATCHER_FILM_PAGE").ok().and_then(|v| v.parse().ok());
+    let start = Instant::now();
+    let n = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let weak = panel.as_weak();
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(16), move || {
+        let Some(p) = weak.upgrade() else { return };
+        let ms = start.elapsed().as_millis() as u64;
+        if let Some(at) = page {
+            if ms >= at && !p.get_tracking_open() && ms < at * 2 {
+                p.set_tracking_open(true);
+            } else if ms >= at * 2 && p.get_tracking_open() {
+                p.set_tracking_open(false);
+            }
+        }
+        let i = n.get();
+        n.set(i + 1);
+        // Raw RGBA, so saving doesn't slow the frames down.
+        if i < 400 {
+            if let Ok(shot) = p.window().take_snapshot() {
+                let bytes: Vec<u8> = shot.as_slice().iter().flat_map(|c| [c.r, c.g, c.b, c.a]).collect();
+                let _ = std::fs::write(dir.join(format!("{i:03}-{ms:05}-{}x{}.rgba", shot.width(), shot.height())), bytes);
+            }
+        }
+    });
+    std::mem::forget(timer);
+}
+
 fn snapshot_later(panel: &Panel) {
+    film(panel);
     let Some(path) = std::env::var_os("WATCHER_SNAPSHOT") else { return };
     match std::env::var("WATCHER_SNAPSHOT_VIEW").as_deref() {
         Ok("menu") => panel.set_menu_open(true),
@@ -905,15 +961,6 @@ fn snapshot_later(panel: &Panel) {
     let wait: u64 = std::env::var("WATCHER_SNAPSHOT_WAIT").ok().and_then(|w| w.parse().ok()).unwrap_or(900);
     slint::Timer::single_shot(Duration::from_millis(wait), move || {
         let Some(p) = weak.upgrade() else { return };
-        let Ok(shot) = p.window().take_snapshot() else { return eprintln!("snapshot failed") };
-        let Some(mut pixmap) = tiny_skia::Pixmap::new(shot.width(), shot.height()) else { return };
-        for (dst, src) in pixmap.pixels_mut().iter_mut().zip(shot.as_slice()) {
-            let a = src.a;
-            let pm = |c: u8| ((c as u16 * a as u16) / 255) as u8;
-            *dst = tiny_skia::PremultipliedColorU8::from_rgba(pm(src.r), pm(src.g), pm(src.b), a).unwrap();
-        }
-        if let Err(e) = pixmap.save_png(&path) {
-            eprintln!("snapshot failed: {e}");
-        }
+        save_shot(&p, std::path::Path::new(&path));
     });
 }

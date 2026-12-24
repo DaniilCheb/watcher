@@ -21,6 +21,8 @@ thread_local! {
     static XCONN: OnceCell<Option<X>> = const { OnceCell::new() };
     /// The last input region asked for, in logical pixels, for when the window appears.
     static REGION: Cell<Option<(f32, f32, f32, f32)>> = const { Cell::new(None) };
+    /// Waits for the panel to be on screen before asking the window manager for anything.
+    static SETTLE: slint::Timer = slint::Timer::default();
 }
 
 fn with_x<T>(f: impl FnOnce(&X) -> Option<T>) -> Option<T> {
@@ -111,25 +113,57 @@ fn xid(w: &slint::Window) -> Option<u32> {
     .flatten()
 }
 
-/// Keeps the panel off the taskbar and the pager, above other windows, and on every desktop.
-pub fn after_show(w: &slint::Window) {
-    let Some(win) = xid(w) else { return };
+/// Keeps the panel off the taskbar and the pager, above other windows, on every desktop, and
+/// gives it the keyboard so a click anywhere else closes it.
+///
+/// The window manager ignores all of this until the window is on screen, and `show` returns
+/// before it is. So this waits for the window to be mapped, then asks.
+pub fn after_show(panel: &crate::Panel) {
+    use slint::ComponentHandle;
+    let weak = panel.as_weak();
+    let tries = Cell::new(0u32);
+    SETTLE.with(|t| {
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(8), move || {
+            tries.set(tries.get() + 1);
+            let Some(p) = weak.upgrade() else { return SETTLE.with(|t| t.stop()) };
+            let win = xid(p.window());
+            if win.is_some_and(mapped) || tries.get() > 60 {
+                SETTLE.with(|t| t.stop());
+                // On screen now, so the slide-in is seen from its first frame.
+                p.set_shown(true);
+                let Some(win) = win else { return };
+                if let Some((rx, ry, rw, rh)) = REGION.with(|r| r.get()) {
+                    set_input_region(p.window(), rx, ry, rw, rh);
+                }
+                settle(win);
+            }
+        })
+    });
+}
+
+fn mapped(win: u32) -> bool {
+    with_x(|x| Some(x.conn.get_window_attributes(win).ok()?.reply().ok()?.map_state == xproto::MapState::VIEWABLE)).unwrap_or(false)
+}
+
+fn settle(win: u32) {
     with_x(|x| {
         let state = atom(x, "_NET_WM_STATE")?;
         let pairs = [("_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER"), ("_NET_WM_STATE_ABOVE", "_NET_WM_STATE_STICKY")];
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
         for (a, b) in pairs {
             let (a, b) = (atom(x, a)?, atom(x, b)?);
             // 1 adds the states; 1 at the end says a normal application asked.
             let event = ClientMessageEvent::new(32, win, state, [1, a, b, 1, 0]);
-            let _ = x.conn.send_event(false, x.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event);
+            let _ = x.conn.send_event(false, x.root, mask, event);
         }
+        // Asked for as a pager would, the one kind of request focus-stealing prevention lets
+        // through. The person just clicked the tray icon, so the panel is what they want.
+        let active = atom(x, "_NET_ACTIVE_WINDOW")?;
+        let event = ClientMessageEvent::new(32, win, active, [2, 0, 0, 0, 0]);
+        let _ = x.conn.send_event(false, x.root, mask, event);
         let _ = x.conn.flush();
         Some(())
     });
-    if let Some((rx, ry, rw, rh)) = REGION.with(|r| r.get()) {
-        set_input_region(w, rx, ry, rw, rh);
-    }
-    let _ = super::with_window(w, |w| w.focus_window());
 }
 
 /// Lets clicks through everywhere but the panel and its menu. The window is larger than the

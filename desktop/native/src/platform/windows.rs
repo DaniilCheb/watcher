@@ -8,10 +8,15 @@ use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, GetMonitorInfoW, MonitorF
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowRect, IsWindowVisible, SetForegroundWindow, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL,
+};
 
 thread_local! {
     static REGION: Cell<Option<(f32, f32, f32, f32)>> = const { Cell::new(None) };
+    /// Watches for the panel to appear, then for clicks outside it.
+    static WATCH: slint::Timer = slint::Timer::default();
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -61,11 +66,60 @@ fn hwnd(w: &slint::Window) -> Option<HWND> {
     .flatten()
 }
 
-pub fn after_show(w: &slint::Window) {
-    if let Some((x, y, width, height)) = REGION.with(|r| r.get()) {
-        set_input_region(w, x, y, width, height);
+/// Gives the panel the keyboard, sets where clicks land, and closes it on a click anywhere else.
+///
+/// The window only exists once the event loop has drawn it, after `show` returns, so this waits
+/// for it. Focus loss alone isn't enough: Windows can refuse to bring the panel forward, and
+/// then it never had focus to lose. So while it's open, a press outside it closes it too.
+pub fn after_show(panel: &crate::Panel) {
+    use slint::ComponentHandle;
+    let weak = panel.as_weak();
+    let ready = Cell::new(false);
+    let was_down = Cell::new(true);
+    WATCH.with(|t| {
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(16), move || {
+            let Some(p) = weak.upgrade() else { return WATCH.with(|t| t.stop()) };
+            let Some(h) = hwnd(p.window()) else { return };
+            if unsafe { IsWindowVisible(h) } == 0 {
+                // Shown once and gone again: it was closed.
+                if ready.get() {
+                    WATCH.with(|t| t.stop());
+                }
+                return;
+            }
+            if !ready.get() {
+                ready.set(true);
+                // On screen now, so the slide-in is seen from its first frame.
+                p.set_shown(true);
+                if let Some((x, y, width, height)) = REGION.with(|r| r.get()) {
+                    set_input_region(p.window(), x, y, width, height);
+                }
+                unsafe { SetForegroundWindow(h) };
+                let _ = super::with_window(p.window(), |w| w.focus_window());
+            }
+            let down = unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0 };
+            let pressed = down && !was_down.get();
+            was_down.set(down);
+            if pressed && !inside(h, p.window().scale_factor()) {
+                WATCH.with(|t| t.stop());
+                crate::clicked_outside();
+            }
+        })
+    });
+}
+
+/// Whether the pointer is over the panel's clickable part.
+fn inside(h: HWND, s: f32) -> bool {
+    let mut p = POINT { x: 0, y: 0 };
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetCursorPos(&mut p) } == 0 || unsafe { GetWindowRect(h, &mut r) } == 0 {
+        return true;
     }
-    let _ = super::with_window(w, |w| w.focus_window());
+    let (x, y) = ((p.x - r.left) as f32 / s, (p.y - r.top) as f32 / s);
+    match REGION.with(|c| c.get()) {
+        Some((rx, ry, rw, rh)) => x >= rx && x < rx + rw && y >= ry && y < ry + rh,
+        None => p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom,
+    }
 }
 
 /// Lets clicks through everywhere but the panel and its menu.
