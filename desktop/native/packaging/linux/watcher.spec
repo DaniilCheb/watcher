@@ -1,6 +1,6 @@
 # Built from a prebuilt binary: rpmbuild -bb --define "_sourcedir <dir>" watcher.spec
 Name:           watcher
-Version:        0.5.2
+Version:        0.5.4
 Release:        1%{?dist}
 Summary:        See which AI agent sessions need you
 License:        MIT

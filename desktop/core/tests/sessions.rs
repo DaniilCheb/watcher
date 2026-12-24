@@ -590,3 +590,23 @@ fn codex_terminal_sessions() {
     assert!(!rows.contains_key(CODEX_ID));
     assert!(rows.contains_key("term"));
 }
+
+#[test]
+fn an_open_question_in_the_transcript_needs_you() {
+    let home = Home::new();
+    let me = std::process::id() as i64;
+    home.claude("ask", "busy", "", "sdk-ts", me, false, 1_799_999_000_000, "");
+    let ask = r#"{"type":"assistant","isSidechain":false,"message":{"model":"m","content":[{"type":"tool_use","id":"t1","name":"mcp__ogb__ask_user","input":{}}]}}"#;
+    let noise = r#"{"type":"call-started","name":"mcp__ogb__ask_user"}"#;
+    home.write(".claude/projects/-x-tree/ask.jsonl", &format!("{ask}\n{noise}\n"));
+    let mut reader = home.reader(None);
+    assert_eq!(by_id(reader.rows(now()))["ask"].state, SessionState::needs(Reason::Question));
+    // Once answered, it's back to running.
+    let answer = r#"{"type":"user","isSidechain":false,"message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}"#;
+    home.write(".claude/projects/-x-tree/ask.jsonl", &format!("{ask}\n{noise}\n{answer}\n"));
+    assert_eq!(by_id(reader.rows(now()))["ask"].state, SessionState::Running);
+    // Claude Code's own question tool counts too.
+    let own = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"AskUserQuestion"}]}}"#;
+    home.write(".claude/projects/-x-tree/ask.jsonl", &format!("{ask}\n{answer}\n{own}\n"));
+    assert_eq!(by_id(reader.rows(now()))["ask"].state, SessionState::needs(Reason::Question));
+}

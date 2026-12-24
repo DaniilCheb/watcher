@@ -5964,7 +5964,7 @@ dependencies = [
 
 [[package]]
 name = "watcher"
-version = "0.5.2"
+version = "0.5.4"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -5986,7 +5986,7 @@ dependencies = [
 
 [[package]]
 name = "watcher-core"
-version = "0.5.2"
+version = "0.5.4"
 dependencies = [
  "chrono",
  "dirs",

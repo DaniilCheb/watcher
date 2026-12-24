@@ -375,6 +375,7 @@ impl RecentSessions {
             let saved_title = detail.as_ref().and_then(|d| d.title.clone()).or_else(|| s(&live, "name"));
             let working = detail.as_ref().and_then(|d| d.working_folder.clone());
             let info = self.claude_info(&id, &[cwd, working]);
+            let state = if state == SessionState::Running && info.asking { SessionState::needs(Reason::Question) } else { state };
             let mut row = Row::new(key.clone(), title(saved_title.as_deref(), folder.as_deref()), project(folder.as_deref()), state, since);
             row.branch = side_branch(info.branch);
             row.model = info.model;
@@ -458,6 +459,8 @@ impl RecentSessions {
         };
         let cwd = s(live, "cwd");
         let info = self.claude_info(id, &[cwd.clone()]);
+        // A question asked through a tool leaves the session marked busy.
+        let state = if state == SessionState::Running && info.asking { SessionState::needs(Reason::Question) } else { state };
         let via = self.procs.as_ref().and_then(|t| t.launcher(pid as u32)).or_else(|| {
             match entrypoint {
                 "cli" => Some("Terminal"),

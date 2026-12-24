@@ -184,6 +184,9 @@ pub struct TranscriptInfo {
     pub custom_title: Option<String>,
     /// The latest prompt, as one short line.
     pub last_prompt: Option<String>,
+    /// The latest message is a question to the person that hasn't been answered yet.
+    /// Claude keeps such a session marked busy, so only the transcript shows it.
+    pub asking: bool,
 }
 
 impl TranscriptInfo {
@@ -199,8 +202,22 @@ impl TranscriptInfo {
             ai_title: self.ai_title.or_else(|| known.ai_title.clone()),
             custom_title: self.custom_title.or_else(|| known.custom_title.clone()),
             last_prompt: self.last_prompt.or_else(|| known.last_prompt.clone()),
+            // Always from the newest read: an old question that was answered must not come back.
+            asking: self.asking,
         }
     }
+}
+
+/// A reply that calls a tool whose job is to ask the person something: Claude Code's own
+/// question tool, or an app's ask-the-user tool (OpenMausBot and others name theirs `ask_user`).
+fn asks_person(line: &serde_json::Map<String, Value>) -> bool {
+    let Some(blocks) = line.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) else { return false };
+    blocks.iter().any(|b| {
+        b.get("type").and_then(Value::as_str) == Some("tool_use")
+            && b.get("name").and_then(Value::as_str).map_or(false, |n| {
+                n == "AskUserQuestion" || n == "ask_user" || n.ends_with("__ask_user") || n.ends_with("__AskUserQuestion")
+            })
+    })
 }
 
 struct TranscriptEntry {
@@ -237,8 +254,12 @@ impl ClaudeTranscriptReader {
         }
         let Ok(mut file) = File::open(url) else { return known };
         let mut info = TranscriptInfo::default();
+        // Only the newest message says whether a question is open.
+        let mut latest_seen = false;
         let result = read_lines_backwards(&mut file, size, Self::LIMIT, |data| {
-            let wanted = (info.branch.is_none() && find(data, br#""gitBranch""#))
+            let message = !latest_seen && (find(data, br#""type":"assistant""#) || find(data, br#""type":"user""#));
+            let wanted = message
+                || (info.branch.is_none() && find(data, br#""gitBranch""#))
                 || (info.model.is_none() && find(data, br#""model""#))
                 || (info.ai_title.is_none() && find(data, br#""aiTitle""#))
                 || (info.custom_title.is_none() && find(data, br#""customTitle""#))
@@ -251,6 +272,11 @@ impl ClaudeTranscriptReader {
                 return Ok(true);
             }
             let text = |key: &str| line.get(key).and_then(Value::as_str).map(str::to_string);
+            let kind = line.get("type").and_then(Value::as_str);
+            if !latest_seen && matches!(kind, Some("assistant" | "user")) {
+                latest_seen = true;
+                info.asking = kind == Some("assistant") && asks_person(&line);
+            }
             if info.branch.is_none() {
                 info.branch = text("gitBranch");
             }
@@ -272,7 +298,7 @@ impl ClaudeTranscriptReader {
             if info.last_prompt.is_none() {
                 info.last_prompt = short(text("lastPrompt"));
             }
-            Ok(!info.complete())
+            Ok(!(latest_seen && info.complete()))
         });
         if result.is_err() {
             return known;
