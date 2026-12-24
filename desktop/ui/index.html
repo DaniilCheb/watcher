@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Watcher</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="edge-bottom">
+  <div id="stage">
+    <main id="panel" aria-label="Watcher">
+      <div id="scroll"><div id="groups"></div></div>
+      <section id="tracking" aria-labelledby="tracking-title" hidden>
+        <header id="tracking-head">
+          <button id="tracking-back" class="link" aria-label="Back to sessions">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <h1 id="tracking-title">Tracking</h1>
+        </header>
+        <div id="tracking-scroll"><div id="tracking-body"></div></div>
+      </section>
+      <footer id="footer">
+        <div id="undo" hidden>
+          <svg class="check" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12L9 16L19 6" stroke-width="2.4"/></svg>
+          <span class="label">Marked done · </span><button id="undo-button" class="link" aria-label="Undo marking done">Undo</button>
+        </div>
+        <span class="spacer"></span>
+        <button id="settings" class="link" aria-haspopup="menu" aria-expanded="false">Settings</button>
+      </footer>
+    </main>
+    <div id="menu" role="menu" hidden>
+      <button role="menuitemcheckbox" data-action="sound" aria-checked="true"><span class="tick">✓</span>Play Sound on Completion</button>
+      <button role="menuitem" data-action="preview"><span class="tick"></span>Preview Completion Sound</button>
+      <div class="divider" role="separator"></div>
+      <button role="menuitem" data-action="tracking"><span class="tick"></span>Tracking…</button>
+      <div class="divider" role="separator"></div>
+      <button role="menuitem" data-action="again"><span class="tick"></span>Show Done Sessions Again</button>
+      <div class="divider" role="separator"></div>
+      <button role="menuitem" data-action="quit"><span class="tick"></span>Quit Watcher</button>
+    </div>
+  </div>
+  <script src="dissolve.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

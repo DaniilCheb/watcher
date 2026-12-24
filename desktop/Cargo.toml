@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["core", "native"]
+# The Tauri build, kept for reference until the native one has shipped. Not built.
+exclude = ["app", "wintray"]
+
+[workspace.package]
+version = "0.5.4"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

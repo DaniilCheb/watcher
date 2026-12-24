@@ -82,6 +82,77 @@ To remove Watcher, choose **Settings → Quit Watcher** and move the app to the 
 
 For a public release, set `WATCHER_SIGN_IDENTITY` to a Developer ID Application identity and `WATCHER_NOTARY_PROFILE` to a configured `notarytool` keychain profile. Run `./scripts/release.sh`. The script sends the signed app to Apple for notarization, staples and verifies the ticket, and creates `build/Watcher.zip` with a SHA-256 checksum printed in Terminal. Publishing is a separate step.
 
+## Linux and Windows
+
+`desktop/` holds a Linux and Windows build of the same app: same panel, same groups, same Done, Undo, Settings and chime. It's native Rust with no web view. A Rust core (`desktop/core`) reads the same local files as the Mac app, and the panel (`desktop/native`) is drawn with [Slint](https://slint.dev) on the GPU, reproducing the SwiftUI design. Watcher follows the agents' folders for changes, so the panel updates about a tenth of a second after a session does.
+
+**Run from source.** You'll need Rust (stable) and, on Linux, the ALSA, fontconfig and xkbcommon development packages (Debian/Ubuntu: `libasound2-dev libfontconfig-dev libxkbcommon-dev`; Fedora: `alsa-lib-devel fontconfig-devel libxkbcommon-devel`).
+
+```bash
+cd desktop
+cargo run -p watcher              # real sessions
+cargo run -p watcher -- --sample  # fictional sessions
+```
+
+**Install.** Download from the repository's **Releases** page:
+
+| System | File | How |
+| --- | --- | --- |
+| Debian, Ubuntu, Mint, Pop!_OS | `watcher_<version>_amd64.deb` | `sudo apt install ./watcher_<version>_amd64.deb` |
+| Fedora, RHEL, Rocky, Alma | `watcher-<version>-1.x86_64.rpm` | `sudo dnf install ./watcher-<version>-1.x86_64.rpm` |
+| Any other Linux (Arch, openSUSE, ...) | `watcher-<version>-linux-x86_64.tar.gz` | Unpack it, then run `./install.sh` (no sudo; `./install.sh --remove` takes it out) |
+| Windows 10 and 11 | `Watcher-Setup-<version>-x64.exe` | Run it. It installs for you only (no admin) and can start Watcher when you sign in. The `.zip` holds just `watcher.exe`. |
+
+The Linux builds need a distro from 2022 or newer (glibc 2.35), x86_64. Every package adds a menu entry and starts Watcher at login. The Windows installer isn't code-signed yet, so SmartScreen may ask you to confirm (**More info** → **Run anyway**).
+
+**Packages.** The **Desktop** GitHub workflow tests and builds every file above on each push to `desktop/`; pushing a tag like `v0.5.2` publishes them as a release. Linux is built on Ubuntu 22.04 so it runs on older distros too. To build by hand in `desktop/native/packaging/`: `linux/build-deb.sh`, `linux/build-rpm.sh`, `linux/build-tar.sh` (output in `desktop/target/`), and on Windows `iscc windows/watcher.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php).
+
+**Where it reads.** Same apps, platform folders: Claude in `~/.config/Claude` (Windows: `%APPDATA%\Claude`), Cursor in `~/.config/Cursor` (`%APPDATA%\Cursor`), plus `~/.claude`, `~/.codex` and `~/.gemini/antigravity`. Watcher saves its own state in `~/.local/share/Watcher` (Windows: `%APPDATA%\Watcher`).
+
+**Beyond the desktop apps.** The Linux and Windows build also finds agents the Mac app doesn't:
+
+- Claude Code started anywhere: a terminal, VS Code, JetBrains or another app like OpenMausBot. Watcher names the app that started it and the model it uses.
+- Codex in the terminal (`codex` and `codex exec`), from the last 7 days.
+- Other agent CLIs it recognizes by their running program: Gemini CLI, Aider, OpenCode, Goose, Crush, Amp, Copilot CLI, Qwen Code, Cursor CLI and more. They don't share their status, so they show as open, not running or done.
+- Models loaded in Ollama or LM Studio, in a **Loaded models** group. It isn't counted in the tray.
+
+These sessions have no page to open, so clicking them does nothing.
+
+**Tracking.** Settings → Tracking… lists the AI services found on this computer under **On this device**, each with a switch and the account signed in there (from Claude Code's and Codex's saved settings, and Cursor's and Antigravity's own settings database, read-only). A service that's off isn't read at all, its sessions are hidden and its usage dial goes away. Services Watcher knows but can't find here sit in a folded **Not on this device** section, with no switch. Saved in `settings.json`.
+
+**Usage from your accounts.** The usage dials can come straight from your Claude and ChatGPT accounts instead of the apps' logs, so they're right even when you haven't used the app in a while. Watcher asks Anthropic (`api.anthropic.com/api/oauth/usage`) and OpenAI (`chatgpt.com/backend-api/wham/usage`) for your limits, using the sign-in Claude Code and Codex already saved on this computer. These calls only read your limits: they don't run a model or use tokens. Watcher asks every two minutes, and again when you open the panel if the figure is over 30 seconds old.
+
+- It reads the sign-in fresh for each request and never logs or copies it. Only accounts you link are kept, by the provider's own tool, in Watcher's folder.
+- It never refreshes or rewrites a sign-in, so it can't sign you out of Claude Code or Codex. When a sign-in has expired, Watcher sends nothing and uses the logs until you open that app again.
+- HTTPS only, no redirects, only those two hosts, 8-second timeout, and it backs off for five minutes after an error.
+- It only asks for a service whose switch is on: turn Claude or OpenAI Codex off and Watcher stops asking. Tracking shows where each figure comes from. Cursor isn't read this way; Antigravity is, once linked (below).
+
+**The dials.** Each dial shows the 5-hour window: how much is left and when it ends ("5-hour until 2:40 PM"), or "not started" when no 5-hour window is open. The weekly figure sits under it as a number ("Weekly 76% left · Sat").
+
+**Linking accounts.** **Link an AI service** offers the web sign-ins first: Claude, ChatGPT · Codex and Google Antigravity, then local models and Cursor.
+
+- **Claude** and **ChatGPT · Codex** sign in on the provider's own page in your browser, through the provider's own tool (`claude auth login`, `codex login`) run quietly in the background, no terminal. The new sign-in is kept in Watcher's own folder (`accounts/<id>`, readable only by you), separate from the apps' own, so you can follow a second account. It shows under **Linked** with its own switch and usage dial. Without Codex installed, the first link fetches OpenAI's tool with `npx`, which needs Node.js. **Remove** deletes Watcher's copy of that sign-in.
+- **Google Antigravity** signs in with Google on the web through Google's Antigravity CLI (`agy login`), then reads the 5-hour and weekly limits with `agy usage --json` every five minutes. It gets two dials, one per model group: **AG · Gemini** and **AG · Claude + GPT**, each with its own 5-hour dial and weekly figure, side by side. agy keeps the sign-in in the system keyring, shared with the Antigravity app, so there is one Antigravity account per computer. When agy isn't installed, Watcher downloads Google's build (about 130 MB; about 330 MB on Windows) into its own folder, checked against the checksum in Google's release manifest. It doesn't run Google's install script, which also edits shell profiles. Removing the account only stops Watcher reading it; it doesn't sign Antigravity out. Works on Linux, macOS and Windows (on Windows, Google ships the tool as a single program, also checked against its checksum).
+- **Cursor** has no web sign-in that shares usage, so it opens the app, or its download page when it isn't installed.
+- **Local models** links Ollama or LM Studio on another computer by its address. Only addresses on your own network are accepted (private, link-local and loopback ranges), and Watcher checks something answers before keeping it.
+- An expired sign-in shows **Sign in** on its row. While a sign-in waits, **Open page** reopens the provider's page (only pages on claude.com, claude.ai, anthropic.com, openai.com, chatgpt.com or accounts.google.com are opened) and **Cancel** stops it. Watcher never sees your password. API keys aren't offered: they belong to pay-as-you-go API accounts and can't show a Pro or Plus plan's 5-hour and weekly limits.
+
+**Privacy.** Apart from the usage check above, it's all local. Watcher reads process names and arguments, never their memory or their screen. It only talks to Ollama and LM Studio on this computer (127.0.0.1) and on servers you link on your own network, with short timeouts. On Windows it only sees program names, so it can't tell which model another agent CLI uses.
+
+**Differences from the Mac app.**
+
+- The tray icon is square, because Linux and Windows trays don't allow a variable-width pill. It shows the most urgent state and its count, plus the amber triangle. Hover for the full summary.
+- The tray spinner is a still arc. It doesn't animate.
+- On Wayland, Watcher runs through XWayland so it can place its panel next to the tray.
+- GNOME needs the AppIndicator extension to show tray icons. KDE, Cinnamon, XFCE and most other desktops work as is.
+- The chime is a synthesized glass tone, since the macOS Glass sound can't ship.
+- The panel closes when you click anywhere else, like the Mac popover.
+
+| Command (in `desktop/`) | Result |
+| --- | --- |
+| `cargo test --workspace` | Run the core and app tests. |
+| `cargo run -p watcher-core --example dump` | Print what the core reads on this machine. |
+
 ## Claude usage
 
 Claude keeps no usage figure on the Mac, so Watcher's Claude ring only shows a limit hit until you add the small Claude mod in `claude-mod/`. It saves your 5-hour and weekly usage to a file Watcher reads, each time the figures move, and calls no server. Install it once for every Claude session:

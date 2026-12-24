@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Watcher
+Comment=See which AI agent sessions need you
+Exec=watcher --open
+Icon=watcher
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=watcher
